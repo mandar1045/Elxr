@@ -1,5 +1,5 @@
 defmodule Elxr.RetryTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   doctest Elxr.Retry
 
   alias Elxr.Retry
@@ -43,5 +43,22 @@ defmodule Elxr.RetryTest do
 
   test "ceiling grows exponentially and is capped" do
     assert Enum.map(1..6, &Retry.ceiling(&1, 100, 1_000)) == [100, 200, 400, 800, 1_000, 1_000]
+  end
+
+  test "retries and exhaustion are emitted as events" do
+    Elxr.EventCapture.capture([[:elxr, :retry, :retry], [:elxr, :retry, :exhausted]])
+    reason = {:unique, make_ref()}
+    Retry.run(fn -> {:error, reason} end, attempts: 3, base_delay: 1)
+
+    assert_received {:event, [:elxr, :retry, :retry], %{attempt: 1}, %{reason: ^reason}}
+    assert_received {:event, [:elxr, :retry, :retry], %{attempt: 2}, %{reason: ^reason}}
+    assert_received {:event, [:elxr, :retry, :exhausted], %{attempts: 3}, %{reason: ^reason}}
+  end
+
+  test "stopping early via retry_if is not reported as exhausted" do
+    Elxr.EventCapture.capture([:elxr, :retry, :exhausted])
+    reason = {:fatal, make_ref()}
+    Retry.run(fn -> {:error, reason} end, attempts: 3, retry_if: fn _ -> false end)
+    refute_received {:event, _, _, %{reason: ^reason}}
   end
 end
