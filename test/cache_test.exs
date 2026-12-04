@@ -68,4 +68,22 @@ defmodule Elxr.CacheTest do
     Cache.reset_stats()
     assert %{hits: 0, misses: 0, hit_rate: 0.0} = Cache.stats()
   end
+
+  test "concurrent fetches compute only once" do
+    runs = :counters.new(1, [])
+
+    compute = fn ->
+      :counters.add(runs, 1, 1)
+      Process.sleep(30)
+      {:ok, :expensive}
+    end
+
+    results =
+      1..25
+      |> Enum.map(fn _ -> Task.async(fn -> Cache.fetch(:stampede, compute) end) end)
+      |> Enum.map(&Task.await/1)
+
+    assert Enum.uniq(results) == [{:ok, :expensive}]
+    assert :counters.get(runs, 1) == 1
+  end
 end

@@ -69,10 +69,25 @@ defmodule Elxr.Cache do
 
   `fun` may return a bare value, `{:ok, value}` (cached) or `{:error, reason}`
   (returned and not cached).
+
+  Concurrent misses for the same key are collapsed with `Elxr.SingleFlight`:
+  `fun` runs once, in a separate task, and every caller gets its result. A
+  crash in `fun` is returned as `{:error, {:exit, reason}}`.
   """
   @spec fetch(key(), (() -> term()), ttl()) :: {:ok, term()} | {:error, term()}
   def fetch(key, fun, ttl \\ @default_ttl) when is_function(fun, 0) do
     case get(key) do
+      {:ok, value} ->
+        {:ok, value}
+
+      :miss ->
+        Elxr.SingleFlight.run({__MODULE__, key}, fn -> compute(key, fun, ttl) end)
+    end
+  end
+
+  defp compute(key, fun, ttl) do
+    # Another flight may have filled the entry between our miss and now.
+    case lookup(key, now()) do
       {:ok, value} ->
         {:ok, value}
 
