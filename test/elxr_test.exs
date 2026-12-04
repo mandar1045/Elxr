@@ -58,4 +58,20 @@ defmodule ElxrTest do
     send(holder.pid, :go)
     assert {:ok, :held} = Task.await(holder)
   end
+
+  test "protect/2 falls back when retries are exhausted" do
+    assert {:ok, :cached} =
+             Elxr.protect(fn -> {:error, :down} end,
+               retry: [attempts: 2, base_delay: 1],
+               fallback: {:ok, :cached}
+             )
+  end
+
+  test "protect/2 falls back when rate limited" do
+    bucket = {:protect_fallback, make_ref()}
+    opts = [rate_limit: {bucket, 1, 1}, fallback: fn reason -> {:ok, reason} end]
+    assert {:ok, :real} = Elxr.protect(fn -> {:ok, :real} end, opts)
+    assert {:ok, :rate_limited} = Elxr.protect(fn -> {:ok, :real} end, opts)
+    RateLimiter.reset(bucket)
+  end
 end
