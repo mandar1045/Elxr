@@ -5,6 +5,7 @@ defmodule Elxr.Application do
   @impl true
   def start(_type, _args) do
     children = [
+      Elxr.Events,
       {Registry, keys: :unique, name: Elxr.Registry},
       {Task.Supervisor, name: Elxr.TaskSupervisor},
       Elxr.Cache,
