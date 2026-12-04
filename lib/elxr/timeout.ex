@@ -6,6 +6,9 @@ defmodule Elxr.Timeout do
   finished within the time limit the task is killed and the caller gets
   `{:error, :timeout}` instead of waiting forever.
 
+  A call that runs out of time emits `[:elxr, :timeout, :timeout]` with
+  measurements `%{limit: ms}`.
+
   ## Examples
 
       iex> Elxr.Timeout.run(fn -> {:ok, :fast} end, 100)
@@ -31,10 +34,18 @@ defmodule Elxr.Timeout do
     task = Task.Supervisor.async_nolink(Elxr.TaskSupervisor, fn -> capture(fun) end)
 
     case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {:raised, exception}} -> {:error, exception}
-      {:ok, {:returned, value}} -> value
-      {:exit, reason} -> {:error, {:exit, reason}}
-      nil -> {:error, :timeout}
+      {:ok, {:raised, exception}} ->
+        {:error, exception}
+
+      {:ok, {:returned, value}} ->
+        value
+
+      {:exit, reason} ->
+        {:error, {:exit, reason}}
+
+      nil ->
+        Elxr.Events.emit([:elxr, :timeout, :timeout], %{limit: ms}, %{})
+        {:error, :timeout}
     end
   end
 

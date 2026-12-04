@@ -1,7 +1,8 @@
 defmodule Elxr.TimeoutTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
   doctest Elxr.Timeout
 
+  import ExUnit.CaptureLog
   alias Elxr.Timeout
 
   test "returns the function's result when it is fast enough" do
@@ -30,10 +31,18 @@ defmodule Elxr.TimeoutTest do
   end
 
   test "exits come back as errors and do not crash the caller" do
-    assert {:error, {:exit, :bye}} = Timeout.run(fn -> exit(:bye) end, 100)
+    capture_log(fn ->
+      assert {:error, {:exit, :bye}} = Timeout.run(fn -> exit(:bye) end, 100)
+    end)
   end
 
   test ":infinity waits for completion" do
     assert {:ok, 1} = Timeout.run(fn -> {:ok, 1} end, :infinity)
+  end
+
+  test "timeouts are emitted as events" do
+    Elxr.EventCapture.capture([:elxr, :timeout, :timeout])
+    Timeout.run(fn -> Process.sleep(1_000) end, 7)
+    assert_received {:event, _, %{limit: 7}, _}
   end
 end
