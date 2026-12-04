@@ -2,23 +2,30 @@ defmodule Elxr do
   @moduledoc """
   Elxr is a small resilience toolkit built on OTP primitives.
 
-  It ships four independent building blocks:
+  It ships six independent building blocks:
 
     * `Elxr.Cache` - an ETS-backed key/value cache with per-entry TTL
     * `Elxr.RateLimiter` - a token-bucket rate limiter keyed by any term
     * `Elxr.CircuitBreaker` - a circuit breaker that guards flaky calls
     * `Elxr.Retry` - retries with exponential backoff and jitter
+    * `Elxr.Bulkhead` - caps how many calls to a dependency run at once
+    * `Elxr.Timeout` - gives up on calls that take too long
 
-  Each piece can be used alone, or combined through `protect/3`, which runs a
-  function through a rate limiter and a circuit breaker and retries failures.
+  Each piece can be used alone, or combined through `protect/2`.
+
+  `protect/2` layers them from the outside in: the rate limit is checked once,
+  then every attempt made by the retry loop waits for a bulkhead slot, goes
+  through the circuit breaker and is cut off by the timeout.
   """
 
-  alias Elxr.{CircuitBreaker, RateLimiter, Retry}
+  alias Elxr.{Bulkhead, CircuitBreaker, RateLimiter, Retry, Timeout}
 
   @type protect_opt ::
           {:rate_limit, {RateLimiter.bucket(), pos_integer(), pos_integer()}}
           | {:breaker, atom()}
           | {:retry, Retry.options()}
+          | {:bulkhead, atom()}
+          | {:timeout, timeout()}
 
   @doc """
   Runs `fun` behind the protections given in `opts`.
@@ -29,6 +36,9 @@ defmodule Elxr do
       `{:error, :rate_limited}` when the bucket is empty
     * `:breaker` - the name of a started `Elxr.CircuitBreaker`
     * `:retry` - options passed to `Elxr.Retry.run/2`
+    * `:bulkhead` - the name of a started `Elxr.Bulkhead`
+    * `:timeout` - per-attempt time limit in ms; a slow attempt returns
+      `{:error, :timeout}` and counts as a breaker failure
 
   `fun` must return `{:ok, value}` or `{:error, reason}`.
 
@@ -41,7 +51,11 @@ defmodule Elxr do
           {:ok, term()} | {:error, term()}
   def protect(fun, opts \\ []) when is_function(fun, 0) do
     with :ok <- check_rate(Keyword.get(opts, :rate_limit)) do
-      call = wrap_breaker(fun, Keyword.get(opts, :breaker))
+      call =
+        fun
+        |> wrap_timeout(Keyword.get(opts, :timeout))
+        |> wrap_breaker(Keyword.get(opts, :breaker))
+        |> wrap_bulkhead(Keyword.get(opts, :bulkhead))
 
       case Keyword.get(opts, :retry) do
         nil -> call.()
@@ -58,6 +72,12 @@ defmodule Elxr do
       {:deny, _retry_after_ms} -> {:error, :rate_limited}
     end
   end
+
+  defp wrap_timeout(fun, nil), do: fun
+  defp wrap_timeout(fun, ms), do: fn -> Timeout.run(fun, ms) end
+
+  defp wrap_bulkhead(fun, nil), do: fun
+  defp wrap_bulkhead(fun, name), do: fn -> Bulkhead.call(name, fun) end
 
   defp wrap_breaker(fun, nil), do: fun
   defp wrap_breaker(fun, name), do: fn -> CircuitBreaker.call(name, fun) end
