@@ -6,6 +6,9 @@ defmodule Elxr.Cache do
   cheap and concurrent. Expired entries are hidden from reads immediately and
   physically removed by a periodic sweep.
 
+  Lookups emit `[:elxr, :cache, :hit]` or `[:elxr, :cache, :miss]` with
+  metadata `%{key: key}`.
+
   ## Examples
 
       iex> Elxr.Cache.put(:doc_answer, 42)
@@ -43,8 +46,14 @@ defmodule Elxr.Cache do
   @doc "Returns `{:ok, value}` for a live entry, or `:miss`."
   @spec get(key()) :: {:ok, term()} | :miss
   def get(key) do
-    now = now()
+    result = lookup(key, now())
 
+    Elxr.Events.emit([:elxr, :cache, if(result == :miss, do: :miss, else: :hit)], %{}, %{key: key})
+
+    result
+  end
+
+  defp lookup(key, now) do
     case :ets.lookup(@table, key) do
       [{^key, value, :infinity}] -> {:ok, value}
       [{^key, value, exp}] when exp > now -> {:ok, value}

@@ -47,4 +47,13 @@ defmodule Elxr.CacheTest do
     assert Cache.sweep() == 1
     assert Cache.size() == 1
   end
+
+  test "hits and misses are emitted as events" do
+    Elxr.EventCapture.capture([[:elxr, :cache, :hit], [:elxr, :cache, :miss]])
+    Cache.get(:evented)
+    Cache.put(:evented, 1)
+    Cache.get(:evented)
+    assert_received {:event, [:elxr, :cache, :miss], _, %{key: :evented}}
+    assert_received {:event, [:elxr, :cache, :hit], _, %{key: :evented}}
+  end
 end
