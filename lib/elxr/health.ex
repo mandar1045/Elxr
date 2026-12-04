@@ -28,8 +28,8 @@ defmodule Elxr.Health do
   @doc "Builds the health report."
   @spec report() :: report()
   def report do
-    breakers = Map.new(breaker_names(), &{&1, CircuitBreaker.state(&1)})
-    bulkheads = Map.new(bulkhead_names(), &{&1, Bulkhead.stats(&1)})
+    breakers = collect(breaker_names(), &CircuitBreaker.state/1)
+    bulkheads = collect(bulkhead_names(), &Bulkhead.stats/1)
 
     %{
       status: status(breakers, bulkheads),
@@ -51,6 +51,18 @@ defmodule Elxr.Health do
   @spec bulkhead_names() :: [atom()]
   def bulkhead_names do
     Enum.sort(for {:bulkhead, name} <- registered(), do: name)
+  end
+
+  # A breaker or bulkhead can stop between being listed and being asked for
+  # its state; leave it out of the report rather than crash.
+  defp collect(names, fetch) do
+    for name <- names, {:ok, value} <- [safe(fetch, name)], into: %{}, do: {name, value}
+  end
+
+  defp safe(fetch, name) do
+    {:ok, fetch.(name)}
+  catch
+    :exit, _ -> :gone
   end
 
   defp registered do

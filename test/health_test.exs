@@ -27,4 +27,19 @@ defmodule Elxr.HealthTest do
     CircuitBreaker.state(br)
     assert %{status: :degraded, circuit_breakers: %{^br => :open}} = Health.report()
   end
+
+  test "a breaker that stops mid-report is left out", %{breaker: br} do
+    name = :"health_gone_#{System.unique_integer([:positive])}"
+    {:ok, pid} = CircuitBreaker.start_link(name: name)
+    Process.unlink(pid)
+    :sys.suspend(pid)
+
+    report = Task.async(fn -> Health.report() end)
+    Process.sleep(10)
+    Process.exit(pid, :kill)
+
+    report = Task.await(report)
+    refute Map.has_key?(report.circuit_breakers, name)
+    assert Map.has_key?(report.circuit_breakers, br)
+  end
 end
