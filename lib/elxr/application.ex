@@ -10,7 +10,8 @@ defmodule Elxr.Application do
       {Task.Supervisor, name: Elxr.TaskSupervisor},
       Elxr.SingleFlight,
       {Elxr.Cache, Application.get_env(:elxr, Elxr.Cache, [])},
-      Elxr.RateLimiter
+      Elxr.RateLimiter,
+      Elxr.SlidingWindow
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: Elxr.Supervisor)
