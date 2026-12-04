@@ -1,0 +1,147 @@
+defmodule Elxr.CircuitBreaker do
+  @moduledoc """
+  A circuit breaker that stops calling a failing dependency.
+
+  The breaker has three states:
+
+    * `:closed` - calls go through; failures are counted
+    * `:open` - calls fail fast with `{:error, :circuit_open}`
+    * `:half_open` - after `reset_after` ms one trial call is let through;
+      success closes the circuit, failure opens it again
+
+  The guarded function runs in the caller's process, so a slow call never
+  blocks other callers of the same breaker.
+
+  ## Usage
+
+      {:ok, _pid} = Elxr.CircuitBreaker.start_link(name: :payments, threshold: 5)
+
+      Elxr.CircuitBreaker.call(:payments, fn -> PaymentApi.charge(order) end)
+  """
+  use GenServer
+
+  @type name :: atom()
+  @type state_name :: :closed | :open | :half_open
+
+  defstruct name: nil,
+            state: :closed,
+            failures: 0,
+            threshold: 5,
+            reset_after: 30_000,
+            opened_at: nil,
+            trial_in_flight: false
+
+  @doc """
+  Starts a breaker.
+
+  Options: `:name` (required), `:threshold` (consecutive failures before
+  opening, default 5), `:reset_after` (ms before a trial call, default 30_000).
+  """
+  def start_link(opts) do
+    name = Keyword.fetch!(opts, :name)
+    GenServer.start_link(__MODULE__, opts, name: via(name))
+  end
+
+  def child_spec(opts) do
+    %{id: {__MODULE__, Keyword.fetch!(opts, :name)}, start: {__MODULE__, :start_link, [opts]}}
+  end
+
+  @doc """
+  Runs `fun` through the breaker.
+
+  `fun` should return `{:ok, value}` or `{:error, reason}`. Raised exceptions
+  and exits count as failures and are returned as `{:error, exception}`.
+  """
+  @spec call(name(), (() -> {:ok, term()} | {:error, term()})) :: {:ok, term()} | {:error, term()}
+  def call(name, fun) when is_function(fun, 0) do
+    case GenServer.call(via(name), :ask) do
+      :go ->
+        result = safe_run(fun)
+        GenServer.cast(via(name), {:report, outcome(result)})
+        result
+
+      :reject ->
+        {:error, :circuit_open}
+    end
+  end
+
+  @doc "Returns the current state of the breaker."
+  @spec state(name()) :: state_name()
+  def state(name), do: GenServer.call(via(name), :state)
+
+  @doc "Forces the breaker back to `:closed`."
+  @spec reset(name()) :: :ok
+  def reset(name), do: GenServer.call(via(name), :reset)
+
+  ## Callbacks
+
+  @impl true
+  def init(opts) do
+    {:ok,
+     %__MODULE__{
+       name: Keyword.fetch!(opts, :name),
+       threshold: Keyword.get(opts, :threshold, 5),
+       reset_after: Keyword.get(opts, :reset_after, 30_000)
+     }}
+  end
+
+  @impl true
+  def handle_call(:ask, _from, s) do
+    s = maybe_half_open(s)
+
+    case s do
+      %{state: :closed} -> {:reply, :go, s}
+      %{state: :half_open, trial_in_flight: false} -> {:reply, :go, %{s | trial_in_flight: true}}
+      _ -> {:reply, :reject, s}
+    end
+  end
+
+  def handle_call(:state, _from, s) do
+    s = maybe_half_open(s)
+    {:reply, s.state, s}
+  end
+
+  def handle_call(:reset, _from, s), do: {:reply, :ok, close(s)}
+
+  @impl true
+  def handle_cast({:report, :ok}, s), do: {:noreply, close(s)}
+
+  def handle_cast({:report, :error}, %{state: :half_open} = s), do: {:noreply, open(s)}
+
+  def handle_cast({:report, :error}, s) do
+    failures = s.failures + 1
+
+    if failures >= s.threshold do
+      {:noreply, open(s)}
+    else
+      {:noreply, %{s | failures: failures}}
+    end
+  end
+
+  ## Helpers
+
+  defp maybe_half_open(%{state: :open, opened_at: at, reset_after: after_ms} = s) do
+    if now() - at >= after_ms, do: %{s | state: :half_open, trial_in_flight: false}, else: s
+  end
+
+  defp maybe_half_open(s), do: s
+
+  defp open(s), do: %{s | state: :open, opened_at: now(), failures: 0, trial_in_flight: false}
+  defp close(s), do: %{s | state: :closed, failures: 0, opened_at: nil, trial_in_flight: false}
+
+  defp safe_run(fun) do
+    fun.()
+  rescue
+    e -> {:error, e}
+  catch
+    :exit, reason -> {:error, {:exit, reason}}
+  end
+
+  defp outcome({:ok, _}), do: :ok
+  defp outcome(:ok), do: :ok
+  defp outcome(_), do: :error
+
+  defp via(name), do: {:via, Registry, {Elxr.BreakerRegistry, name}}
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

@@ -1,0 +1,54 @@
+defmodule Elxr.CircuitBreakerTest do
+  use ExUnit.Case, async: false
+
+  alias Elxr.CircuitBreaker
+
+  setup do
+    name = :"breaker_#{System.unique_integer([:positive])}"
+    start_supervised!({CircuitBreaker, name: name, threshold: 3, reset_after: 30})
+    {:ok, name: name}
+  end
+
+  defp fail(name), do: CircuitBreaker.call(name, fn -> {:error, :down} end)
+  defp succeed(name), do: CircuitBreaker.call(name, fn -> {:ok, :up} end)
+
+  test "opens after threshold failures", %{name: n} do
+    for _ <- 1..3, do: assert({:error, :down} = fail(n))
+    # casts are async; a sync call orders after them
+    assert CircuitBreaker.state(n) == :open
+    assert {:error, :circuit_open} = succeed(n)
+  end
+
+  test "success resets the failure count", %{name: n} do
+    fail(n)
+    fail(n)
+    succeed(n)
+    fail(n)
+    assert CircuitBreaker.state(n) == :closed
+  end
+
+  test "half-open trial closes on success", %{name: n} do
+    for _ <- 1..3, do: fail(n)
+    Process.sleep(40)
+    assert CircuitBreaker.state(n) == :half_open
+    assert {:ok, :up} = succeed(n)
+    assert CircuitBreaker.state(n) == :closed
+  end
+
+  test "half-open trial reopens on failure", %{name: n} do
+    for _ <- 1..3, do: fail(n)
+    Process.sleep(40)
+    assert {:error, :down} = fail(n)
+    assert CircuitBreaker.state(n) == :open
+  end
+
+  test "exceptions count as failures", %{name: n} do
+    assert {:error, %RuntimeError{}} = CircuitBreaker.call(n, fn -> raise "kaboom" end)
+  end
+
+  test "reset/1 closes the circuit", %{name: n} do
+    for _ <- 1..3, do: fail(n)
+    :ok = CircuitBreaker.reset(n)
+    assert CircuitBreaker.state(n) == :closed
+  end
+end

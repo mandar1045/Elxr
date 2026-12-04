@@ -1,0 +1,50 @@
+defmodule Elxr.CacheTest do
+  use ExUnit.Case, async: false
+  doctest Elxr.Cache
+
+  alias Elxr.Cache
+
+  setup do
+    Cache.clear()
+    :ok
+  end
+
+  test "entries expire after their ttl" do
+    Cache.put(:short, 1, 20)
+    assert {:ok, 1} = Cache.get(:short)
+    Process.sleep(30)
+    assert :miss = Cache.get(:short)
+  end
+
+  test ":infinity entries never expire" do
+    Cache.put(:forever, :yes, :infinity)
+    assert {:ok, :yes} = Cache.get(:forever)
+  end
+
+  test "fetch/3 computes once and caches" do
+    parent = self()
+
+    compute = fn ->
+      send(parent, :computed)
+      {:ok, :value}
+    end
+
+    assert {:ok, :value} = Cache.fetch(:lazy, compute)
+    assert {:ok, :value} = Cache.fetch(:lazy, compute)
+    assert_received :computed
+    refute_received :computed
+  end
+
+  test "fetch/3 does not cache errors" do
+    assert {:error, :boom} = Cache.fetch(:err, fn -> {:error, :boom} end)
+    assert :miss = Cache.get(:err)
+  end
+
+  test "sweep/0 removes expired entries" do
+    Cache.put(:a, 1, 10)
+    Cache.put(:b, 2, :infinity)
+    Process.sleep(20)
+    assert Cache.sweep() == 1
+    assert Cache.size() == 1
+  end
+end

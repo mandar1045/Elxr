@@ -1,0 +1,148 @@
+defmodule Elxr.Cache do
+  @moduledoc """
+  An ETS-backed cache with a time-to-live per entry.
+
+  Reads go straight to ETS and never touch the owning process, so they are
+  cheap and concurrent. Expired entries are hidden from reads immediately and
+  physically removed by a periodic sweep.
+
+  ## Examples
+
+      iex> Elxr.Cache.put(:doc_answer, 42)
+      :ok
+      iex> Elxr.Cache.get(:doc_answer)
+      {:ok, 42}
+      iex> Elxr.Cache.delete(:doc_answer)
+      :ok
+      iex> Elxr.Cache.get(:doc_answer)
+      :miss
+  """
+  use GenServer
+
+  @table __MODULE__
+  @default_ttl :timer.minutes(5)
+  @sweep_every :timer.seconds(30)
+
+  @type key :: term()
+  @type ttl :: pos_integer() | :infinity
+
+  ## Public API
+
+  @doc false
+  def start_link(opts \\ []) do
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  end
+
+  @doc "Stores `value` under `key` for `ttl` milliseconds (default 5 minutes)."
+  @spec put(key(), term(), ttl()) :: :ok
+  def put(key, value, ttl \\ @default_ttl) do
+    :ets.insert(@table, {key, value, expires_at(ttl)})
+    :ok
+  end
+
+  @doc "Returns `{:ok, value}` for a live entry, or `:miss`."
+  @spec get(key()) :: {:ok, term()} | :miss
+  def get(key) do
+    now = now()
+
+    case :ets.lookup(@table, key) do
+      [{^key, value, :infinity}] -> {:ok, value}
+      [{^key, value, exp}] when exp > now -> {:ok, value}
+      [{^key, _value, _exp}] -> :ets.delete(@table, key) && :miss
+      [] -> :miss
+    end
+  end
+
+  @doc """
+  Returns the cached value for `key`, or computes it with `fun`, caches it for
+  `ttl` milliseconds and returns it.
+
+  `fun` may return a bare value, `{:ok, value}` (cached) or `{:error, reason}`
+  (returned and not cached).
+  """
+  @spec fetch(key(), (() -> term()), ttl()) :: {:ok, term()} | {:error, term()}
+  def fetch(key, fun, ttl \\ @default_ttl) when is_function(fun, 0) do
+    case get(key) do
+      {:ok, value} ->
+        {:ok, value}
+
+      :miss ->
+        case fun.() do
+          {:error, _} = error ->
+            error
+
+          {:ok, value} ->
+            put(key, value, ttl)
+            {:ok, value}
+
+          value ->
+            put(key, value, ttl)
+            {:ok, value}
+        end
+    end
+  end
+
+  @doc "Removes `key`."
+  @spec delete(key()) :: :ok
+  def delete(key) do
+    :ets.delete(@table, key)
+    :ok
+  end
+
+  @doc "Removes every entry."
+  @spec clear() :: :ok
+  def clear do
+    :ets.delete_all_objects(@table)
+    :ok
+  end
+
+  @doc "Number of stored entries, including expired ones not yet swept."
+  @spec size() :: non_neg_integer()
+  def size, do: :ets.info(@table, :size)
+
+  @doc "Removes expired entries now and returns how many were removed."
+  @spec sweep() :: non_neg_integer()
+  def sweep, do: GenServer.call(__MODULE__, :sweep)
+
+  ## GenServer callbacks
+
+  @impl true
+  def init(opts) do
+    :ets.new(@table, [
+      :named_table,
+      :public,
+      :set,
+      read_concurrency: true,
+      write_concurrency: true
+    ])
+
+    interval = Keyword.get(opts, :sweep_every, @sweep_every)
+    schedule(interval)
+    {:ok, %{interval: interval}}
+  end
+
+  @impl true
+  def handle_call(:sweep, _from, state), do: {:reply, do_sweep(), state}
+
+  @impl true
+  def handle_info(:sweep, state) do
+    do_sweep()
+    schedule(state.interval)
+    {:noreply, state}
+  end
+
+  ## Helpers
+
+  defp do_sweep do
+    now = now()
+    spec = [{{:_, :_, :"$1"}, [{:andalso, {:is_integer, :"$1"}, {:"=<", :"$1", now}}], [true]}]
+    :ets.select_delete(@table, spec)
+  end
+
+  defp schedule(interval), do: Process.send_after(self(), :sweep, interval)
+
+  defp expires_at(:infinity), do: :infinity
+  defp expires_at(ttl) when is_integer(ttl) and ttl > 0, do: now() + ttl
+
+  defp now, do: System.monotonic_time(:millisecond)
+end
