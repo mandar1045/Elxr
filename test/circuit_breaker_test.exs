@@ -105,4 +105,52 @@ defmodule Elxr.CircuitBreakerTest do
     fail(name)
     assert CircuitBreaker.state(name) == :open
   end
+
+  describe "failure-rate mode" do
+    setup do
+      name = :"breaker_rate_#{System.unique_integer([:positive])}"
+
+      start_supervised!(
+        {CircuitBreaker,
+         name: name, failure_rate: 0.5, window: 10, min_calls: 4, reset_after: 20},
+        id: :rate
+      )
+
+      {:ok, rate_name: name}
+    end
+
+    test "interleaved failures open the circuit once the rate is reached", %{rate_name: n} do
+      succeed(n)
+      fail(n)
+      succeed(n)
+      assert CircuitBreaker.state(n) == :closed
+      fail(n)
+      assert CircuitBreaker.state(n) == :open
+    end
+
+    test "waits for min_calls before judging", %{rate_name: n} do
+      fail(n)
+      fail(n)
+      fail(n)
+      assert CircuitBreaker.state(n) == :closed
+    end
+
+    test "old successes slide out of the window", %{rate_name: n} do
+      # 10 successes fill the window; each failure pushes one out.
+      for _ <- 1..10, do: succeed(n)
+      for _ <- 1..4, do: fail(n)
+      assert CircuitBreaker.state(n) == :closed
+      # window is now 5 successes and 5 failures: 50%, even though only
+      # 5 of all 15 calls failed
+      fail(n)
+      assert CircuitBreaker.state(n) == :open
+    end
+
+    test "half-open still closes on a good trial", %{rate_name: n} do
+      for _ <- 1..4, do: fail(n)
+      Process.sleep(30)
+      succeed(n)
+      assert CircuitBreaker.state(n) == :closed
+    end
+  end
 end

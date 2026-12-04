@@ -13,6 +13,15 @@ defmodule Elxr.CircuitBreaker do
   The guarded function runs in the caller's process, so a slow call never
   blocks other callers of the same breaker.
 
+  ## Failure-rate mode
+
+  By default the circuit opens after `threshold` failures in a row. With
+  `:failure_rate` it opens instead when that fraction of the last `:window`
+  calls failed, once at least `:min_calls` calls were seen. This suits busy
+  services where failures interleave with successes:
+
+      start_link(name: :api, failure_rate: 0.5, window: 20, min_calls: 10)
+
   Every state change emits `[:elxr, :circuit_breaker, :state_change]` through
   `Elxr.Events`, with metadata `%{name: name, from: old, to: new}`.
 
@@ -35,7 +44,11 @@ defmodule Elxr.CircuitBreaker do
             opened_at: nil,
             trial_in_flight: false,
             success_threshold: 1,
-            successes: 0
+            successes: 0,
+            failure_rate: nil,
+            window: 20,
+            min_calls: 10,
+            recent: {0, 0, :queue.new()}
 
   @doc """
   Starts a breaker.
@@ -43,6 +56,7 @@ defmodule Elxr.CircuitBreaker do
   Options: `:name` (required), `:threshold` (consecutive failures before
   opening, default 5), `:reset_after` (ms before a trial call, default 30_000)
   and `:success_threshold` (trial successes needed to close, default 1).
+  Pass `:failure_rate`, `:window` and `:min_calls` for failure-rate mode.
   """
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
@@ -89,7 +103,10 @@ defmodule Elxr.CircuitBreaker do
        name: Keyword.fetch!(opts, :name),
        threshold: Keyword.get(opts, :threshold, 5),
        reset_after: Keyword.get(opts, :reset_after, 30_000),
-       success_threshold: Keyword.get(opts, :success_threshold, 1)
+       success_threshold: Keyword.get(opts, :success_threshold, 1),
+       failure_rate: Keyword.get(opts, :failure_rate),
+       window: Keyword.get(opts, :window, 20),
+       min_calls: Keyword.get(opts, :min_calls, 10)
      }}
   end
 
@@ -124,6 +141,17 @@ defmodule Elxr.CircuitBreaker do
       {:noreply, track(s, close(s))}
     else
       {:noreply, %{s | successes: successes, trial_in_flight: false}}
+    end
+  end
+
+  def handle_cast({:report, outcome}, %{failure_rate: rate} = s) when is_float(rate) do
+    s = record(s, outcome)
+    {calls, failures, _} = s.recent
+
+    if calls >= s.min_calls and failures / calls >= rate do
+      {:noreply, track(s, open(s))}
+    else
+      {:noreply, s}
     end
   end
 
@@ -163,8 +191,42 @@ defmodule Elxr.CircuitBreaker do
 
   defp maybe_half_open(s), do: s
 
-  defp open(s), do: %{s | state: :open, opened_at: now(), failures: 0, trial_in_flight: false}
-  defp close(s), do: %{s | state: :closed, failures: 0, opened_at: nil, trial_in_flight: false}
+  defp open(s) do
+    %{
+      s
+      | state: :open,
+        opened_at: now(),
+        failures: 0,
+        trial_in_flight: false,
+        recent: {0, 0, :queue.new()}
+    }
+  end
+
+  defp close(s) do
+    %{
+      s
+      | state: :closed,
+        failures: 0,
+        opened_at: nil,
+        trial_in_flight: false,
+        recent: {0, 0, :queue.new()}
+    }
+  end
+
+  # Sliding window of the last `window` outcomes: {calls, failures, queue}
+  defp record(s, outcome) do
+    {calls, failures, queue} = s.recent
+    queue = :queue.in(outcome, queue)
+    failures = if outcome == :error, do: failures + 1, else: failures
+
+    if calls + 1 > s.window do
+      {{:value, dropped}, queue} = :queue.out(queue)
+      failures = if dropped == :error, do: failures - 1, else: failures
+      %{s | recent: {calls, failures, queue}}
+    else
+      %{s | recent: {calls + 1, failures, queue}}
+    end
+  end
 
   defp safe_run(fun) do
     fun.()
