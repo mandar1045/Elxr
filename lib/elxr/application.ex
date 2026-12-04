@@ -6,6 +6,7 @@ defmodule Elxr.Application do
   def start(_type, _args) do
     children = [
       {Registry, keys: :unique, name: Elxr.Registry},
+      {Task.Supervisor, name: Elxr.TaskSupervisor},
       Elxr.Cache,
       Elxr.RateLimiter
     ]
