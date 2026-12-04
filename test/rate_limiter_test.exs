@@ -36,4 +36,13 @@ defmodule Elxr.RateLimiterTest do
 
     assert Enum.count(results, &match?({:allow, _}, &1)) == 10
   end
+
+  test "denials are emitted as events", %{bucket: b} do
+    Elxr.EventCapture.capture([:elxr, :rate_limiter, :deny])
+    RateLimiter.hit(b, 1, 1)
+    refute_received {:event, _, _, %{bucket: ^b}}
+    RateLimiter.hit(b, 1, 1)
+    assert_received {:event, _, %{retry_after: wait}, %{bucket: ^b, capacity: 1}}
+    assert wait > 0
+  end
 end

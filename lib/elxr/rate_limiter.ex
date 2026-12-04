@@ -10,6 +10,9 @@ defmodule Elxr.RateLimiter do
   keys independently. State lives in ETS and updates are serialised through the
   owning process so concurrent hits never over-spend a bucket.
 
+  A denied hit emits `[:elxr, :rate_limiter, :deny]` with measurements
+  `%{retry_after: ms}` and metadata `%{bucket: bucket, capacity: capacity}`.
+
   ## Examples
 
       iex> Elxr.RateLimiter.hit({:doc, 1}, 2, 1)
@@ -39,7 +42,17 @@ defmodule Elxr.RateLimiter do
   def hit(bucket, capacity, refill_per_second, cost \\ 1)
       when is_integer(capacity) and capacity > 0 and refill_per_second > 0 and
              is_integer(cost) and cost > 0 do
-    GenServer.call(__MODULE__, {:hit, bucket, capacity, refill_per_second, cost})
+    result = GenServer.call(__MODULE__, {:hit, bucket, capacity, refill_per_second, cost})
+
+    with {:deny, wait} <- result do
+      Elxr.Events.emit(
+        [:elxr, :rate_limiter, :deny],
+        %{retry_after: wait},
+        %{bucket: bucket, capacity: capacity}
+      )
+    end
+
+    result
   end
 
   @doc "Returns the whole tokens currently available in `bucket`."
