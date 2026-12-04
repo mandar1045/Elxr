@@ -8,6 +8,7 @@ defmodule Elxr.Application do
       Elxr.Events,
       {Registry, keys: :unique, name: Elxr.Registry},
       {Task.Supervisor, name: Elxr.TaskSupervisor},
+      Elxr.SingleFlight,
       Elxr.Cache,
       Elxr.RateLimiter
     ]
