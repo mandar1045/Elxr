@@ -112,4 +112,23 @@ defmodule Elxr.BulkheadTest do
 
     assert :atomics.get(counter, 2) <= 3
   end
+
+  test "rejections and waits are emitted as events" do
+    Elxr.EventCapture.capture([[:elxr, :bulkhead, :rejected], [:elxr, :bulkhead, :queued]])
+    name = start(max_concurrent: 1, max_queue: 1)
+    {task, pid} = hold(name)
+
+    waiter = Task.async(fn -> Bulkhead.call(name, fn -> :ok end) end)
+    Process.sleep(20)
+    Bulkhead.call(name, fn -> :never end)
+
+    assert_received {:event, [:elxr, :bulkhead, :rejected], _,
+                     %{name: ^name, reason: :bulkhead_full}}
+
+    send(pid, :finish)
+    Task.await(task)
+    Task.await(waiter)
+    assert_receive {:event, [:elxr, :bulkhead, :queued], %{wait_ms: wait}, %{name: ^name}}
+    assert wait >= 10
+  end
 end

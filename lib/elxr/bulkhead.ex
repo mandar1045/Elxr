@@ -10,6 +10,11 @@ defmodule Elxr.Bulkhead do
   Slots are tied to the calling process with a monitor, so a caller that
   crashes mid-call always gives its slot back.
 
+  A call that is turned away emits `[:elxr, :bulkhead, :rejected]` with
+  metadata `%{name: name, reason: :bulkhead_full | :bulkhead_timeout}`. A call
+  that had to wait for a slot emits `[:elxr, :bulkhead, :queued]` with the
+  wait in `%{wait_ms: ms}` once it gets one.
+
   ## Usage
 
       {:ok, _pid} = Elxr.Bulkhead.start_link(name: :search, max_concurrent: 10, max_queue: 50)
@@ -47,16 +52,23 @@ defmodule Elxr.Bulkhead do
         when result: term()
   def call(name, fun, wait_timeout \\ 5_000) when is_function(fun, 0) do
     ref = make_ref()
+    started = System.monotonic_time(:millisecond)
 
     case acquire(name, ref, wait_timeout) do
-      :ok ->
+      result when result in [:ok, :queued] ->
+        if result == :queued do
+          wait = System.monotonic_time(:millisecond) - started
+          Elxr.Events.emit([:elxr, :bulkhead, :queued], %{wait_ms: wait}, %{name: name})
+        end
+
         try do
           fun.()
         after
           GenServer.cast(via(name), {:release, ref})
         end
 
-      {:error, _} = error ->
+      {:error, reason} = error ->
+        Elxr.Events.emit([:elxr, :bulkhead, :rejected], %{}, %{name: name, reason: reason})
         error
     end
   end
@@ -162,7 +174,7 @@ defmodule Elxr.Bulkhead do
     case :queue.out(s.queue) do
       {{:value, {ref, {pid, _} = from, mon}}, queue} ->
         Process.demonitor(mon, [:flush])
-        GenServer.reply(from, :ok)
+        GenServer.reply(from, :queued)
         grant(%{s | queue: queue}, ref, pid)
 
       {:empty, _} ->
