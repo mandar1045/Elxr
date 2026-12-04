@@ -5,7 +5,7 @@ defmodule Elxr.Application do
   @impl true
   def start(_type, _args) do
     children = [
-      {Registry, keys: :unique, name: Elxr.BreakerRegistry},
+      {Registry, keys: :unique, name: Elxr.Registry},
       Elxr.Cache,
       Elxr.RateLimiter
     ]

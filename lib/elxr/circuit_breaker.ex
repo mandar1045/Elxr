@@ -141,7 +141,7 @@ defmodule Elxr.CircuitBreaker do
   defp outcome(:ok), do: :ok
   defp outcome(_), do: :error
 
-  defp via(name), do: {:via, Registry, {Elxr.BreakerRegistry, name}}
+  defp via(name), do: {:via, Registry, {Elxr.Registry, name}}
 
   defp now, do: System.monotonic_time(:millisecond)
 end
