@@ -12,6 +12,9 @@ defmodule Elxr.CircuitBreaker do
   The guarded function runs in the caller's process, so a slow call never
   blocks other callers of the same breaker.
 
+  Every state change emits `[:elxr, :circuit_breaker, :state_change]` through
+  `Elxr.Events`, with metadata `%{name: name, from: old, to: new}`.
+
   ## Usage
 
       {:ok, _pid} = Elxr.CircuitBreaker.start_link(name: :payments, threshold: 5)
@@ -87,38 +90,55 @@ defmodule Elxr.CircuitBreaker do
 
   @impl true
   def handle_call(:ask, _from, s) do
-    s = maybe_half_open(s)
+    new = maybe_half_open(s)
 
-    case s do
-      %{state: :closed} -> {:reply, :go, s}
-      %{state: :half_open, trial_in_flight: false} -> {:reply, :go, %{s | trial_in_flight: true}}
-      _ -> {:reply, :reject, s}
+    case new do
+      %{state: :closed} ->
+        {:reply, :go, track(s, new)}
+
+      %{state: :half_open, trial_in_flight: false} ->
+        {:reply, :go, track(s, %{new | trial_in_flight: true})}
+
+      _ ->
+        {:reply, :reject, track(s, new)}
     end
   end
 
   def handle_call(:state, _from, s) do
-    s = maybe_half_open(s)
-    {:reply, s.state, s}
+    new = maybe_half_open(s)
+    {:reply, new.state, track(s, new)}
   end
 
-  def handle_call(:reset, _from, s), do: {:reply, :ok, close(s)}
+  def handle_call(:reset, _from, s), do: {:reply, :ok, track(s, close(s))}
 
   @impl true
-  def handle_cast({:report, :ok}, s), do: {:noreply, close(s)}
+  def handle_cast({:report, :ok}, s), do: {:noreply, track(s, close(s))}
 
-  def handle_cast({:report, :error}, %{state: :half_open} = s), do: {:noreply, open(s)}
+  def handle_cast({:report, :error}, %{state: :half_open} = s), do: {:noreply, track(s, open(s))}
 
   def handle_cast({:report, :error}, s) do
     failures = s.failures + 1
 
     if failures >= s.threshold do
-      {:noreply, open(s)}
+      {:noreply, track(s, open(s))}
     else
       {:noreply, %{s | failures: failures}}
     end
   end
 
   ## Helpers
+
+  defp track(%{state: same}, %{state: same} = new), do: new
+
+  defp track(old, new) do
+    Elxr.Events.emit(
+      [:elxr, :circuit_breaker, :state_change],
+      %{},
+      %{name: new.name, from: old.state, to: new.state}
+    )
+
+    new
+  end
 
   defp maybe_half_open(%{state: :open, opened_at: at, reset_after: after_ms} = s) do
     if now() - at >= after_ms, do: %{s | state: :half_open, trial_in_flight: false}, else: s

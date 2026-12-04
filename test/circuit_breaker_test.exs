@@ -51,4 +51,25 @@ defmodule Elxr.CircuitBreakerTest do
     :ok = CircuitBreaker.reset(n)
     assert CircuitBreaker.state(n) == :closed
   end
+
+  test "state changes are emitted as events", %{name: n} do
+    parent = self()
+    id = make_ref()
+
+    Elxr.Events.attach(id, [:elxr, :circuit_breaker, :state_change], fn _, _, meta ->
+      if meta.name == n, do: send(parent, {meta.from, meta.to})
+    end)
+
+    on_exit(fn -> Elxr.Events.detach(id) end)
+
+    for _ <- 1..3, do: fail(n)
+    CircuitBreaker.state(n)
+    assert_received {:closed, :open}
+
+    Process.sleep(40)
+    succeed(n)
+    CircuitBreaker.state(n)
+    assert_received {:open, :half_open}
+    assert_received {:half_open, :closed}
+  end
 end
