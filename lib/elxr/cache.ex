@@ -47,6 +47,7 @@ defmodule Elxr.Cache do
   @spec get(key()) :: {:ok, term()} | :miss
   def get(key) do
     result = lookup(key, now())
+    :counters.add(counters(), if(result == :miss, do: 2, else: 1), 1)
 
     Elxr.Events.emit([:elxr, :cache, if(result == :miss, do: :miss, else: :hit)], %{}, %{key: key})
 
@@ -109,6 +110,33 @@ defmodule Elxr.Cache do
   @spec size() :: non_neg_integer()
   def size, do: :ets.info(@table, :size)
 
+  @doc """
+  Returns lookup statistics since start or the last `reset_stats/0`.
+
+      %{hits: 10, misses: 2, hit_rate: 0.83, size: 7}
+  """
+  @spec stats() :: %{
+          hits: non_neg_integer(),
+          misses: non_neg_integer(),
+          hit_rate: float(),
+          size: non_neg_integer()
+        }
+  def stats do
+    hits = :counters.get(counters(), 1)
+    misses = :counters.get(counters(), 2)
+    total = hits + misses
+    rate = if total == 0, do: 0.0, else: Float.round(hits / total, 4)
+    %{hits: hits, misses: misses, hit_rate: rate, size: size()}
+  end
+
+  @doc "Sets the hit and miss counters back to zero."
+  @spec reset_stats() :: :ok
+  def reset_stats do
+    :counters.put(counters(), 1, 0)
+    :counters.put(counters(), 2, 0)
+    :ok
+  end
+
   @doc "Removes expired entries now and returns how many were removed."
   @spec sweep() :: non_neg_integer()
   def sweep, do: GenServer.call(__MODULE__, :sweep)
@@ -124,6 +152,8 @@ defmodule Elxr.Cache do
       read_concurrency: true,
       write_concurrency: true
     ])
+
+    :persistent_term.put({__MODULE__, :counters}, :counters.new(2, [:write_concurrency]))
 
     interval = Keyword.get(opts, :sweep_every, @sweep_every)
     schedule(interval)
@@ -152,6 +182,8 @@ defmodule Elxr.Cache do
 
   defp expires_at(:infinity), do: :infinity
   defp expires_at(ttl) when is_integer(ttl) and ttl > 0, do: now() + ttl
+
+  defp counters, do: :persistent_term.get({__MODULE__, :counters})
 
   defp now, do: System.monotonic_time(:millisecond)
 end

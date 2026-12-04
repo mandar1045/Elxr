@@ -6,6 +6,7 @@ defmodule Elxr.CacheTest do
 
   setup do
     Cache.clear()
+    Cache.reset_stats()
     :ok
   end
 
@@ -55,5 +56,16 @@ defmodule Elxr.CacheTest do
     Cache.get(:evented)
     assert_received {:event, [:elxr, :cache, :miss], _, %{key: :evented}}
     assert_received {:event, [:elxr, :cache, :hit], _, %{key: :evented}}
+  end
+
+  test "stats count hits and misses" do
+    Cache.put(:s, 1)
+    Cache.get(:s)
+    Cache.get(:s)
+    Cache.get(:s)
+    Cache.get(:nope)
+    assert %{hits: 3, misses: 1, hit_rate: 0.75, size: 1} = Cache.stats()
+    Cache.reset_stats()
+    assert %{hits: 0, misses: 0, hit_rate: 0.0} = Cache.stats()
   end
 end
