@@ -61,4 +61,32 @@ defmodule Elxr.RetryTest do
     Retry.run(fn -> {:error, reason} end, attempts: 3, retry_if: fn _ -> false end)
     refute_received {:event, _, _, %{reason: ^reason}}
   end
+
+  test "uses a custom backoff stream" do
+    parent = self()
+    backoff = Elxr.Backoff.linear(1, 2)
+
+    Retry.run(fn -> {:error, :x} end,
+      attempts: 4,
+      backoff: backoff,
+      on_retry: fn n, _, delay -> send(parent, {n, delay}) end
+    )
+
+    assert_received {1, 1}
+    assert_received {2, 3}
+    assert_received {3, 5}
+    refute_received {4, _}
+  end
+
+  test "stops when the backoff stream runs out" do
+    counter = :counters.new(1, [])
+
+    fun = fn ->
+      :counters.add(counter, 1, 1)
+      {:error, :x}
+    end
+
+    Retry.run(fun, attempts: 10, backoff: Elxr.Backoff.constant(1) |> Elxr.Backoff.max_retries(2))
+    assert :counters.get(counter, 1) == 3
+  end
 end
