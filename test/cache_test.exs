@@ -7,6 +7,7 @@ defmodule Elxr.CacheTest do
   setup do
     Cache.clear()
     Cache.reset_stats()
+    on_exit(fn -> Cache.set_max_size(:infinity) end)
     :ok
   end
 
@@ -85,5 +86,30 @@ defmodule Elxr.CacheTest do
 
     assert Enum.uniq(results) == [{:ok, :expensive}]
     assert :counters.get(runs, 1) == 1
+  end
+
+  test "max_size evicts the entries closest to expiring" do
+    Elxr.EventCapture.capture([:elxr, :cache, :evict])
+    Cache.set_max_size(10)
+
+    Cache.put(:keep_forever, 0, :infinity)
+    for i <- 1..10, do: Cache.put({:item, i}, i, 1_000 * i)
+
+    # the 11th entry triggers an async eviction down to 9 entries
+    Cache.sweep()
+    assert Cache.size() == 9
+    assert_received {:event, _, %{count: 2}, _}
+
+    assert {:ok, 0} = Cache.get(:keep_forever)
+    assert :miss = Cache.get({:item, 1})
+    assert :miss = Cache.get({:item, 2})
+    assert {:ok, 10} = Cache.get({:item, 10})
+  end
+
+  test "lowering max_size evicts right away" do
+    for i <- 1..20, do: Cache.put(i, i)
+    Cache.set_max_size(5)
+    assert Cache.size() <= 5
+    assert Cache.max_size() == 5
   end
 end

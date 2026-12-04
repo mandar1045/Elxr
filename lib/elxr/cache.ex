@@ -6,6 +6,17 @@ defmodule Elxr.Cache do
   cheap and concurrent. Expired entries are hidden from reads immediately and
   physically removed by a periodic sweep.
 
+  ## Size limit
+
+  Set `:max_size` to cap the number of entries:
+
+      config :elxr, Elxr.Cache, max_size: 10_000
+
+  or at runtime with `set_max_size/1`. When a `put/3` takes the cache over the
+  limit, the entries closest to expiring are evicted until the cache is back
+  to 90% of the limit. Each eviction run emits `[:elxr, :cache, :evict]` with
+  `%{count: n}`.
+
   Lookups emit `[:elxr, :cache, :hit]` or `[:elxr, :cache, :miss]` with
   metadata `%{key: key}`.
 
@@ -40,7 +51,11 @@ defmodule Elxr.Cache do
   @spec put(key(), term(), ttl()) :: :ok
   def put(key, value, ttl \\ @default_ttl) do
     :ets.insert(@table, {key, value, expires_at(ttl)})
-    :ok
+
+    case max_size() do
+      :infinity -> :ok
+      max -> if size() > max, do: GenServer.cast(__MODULE__, :evict), else: :ok
+    end
   end
 
   @doc "Returns `{:ok, value}` for a live entry, or `:miss`."
@@ -107,6 +122,18 @@ defmodule Elxr.Cache do
     end
   end
 
+  @doc "Sets the maximum number of entries, or `:infinity` for no limit."
+  @spec set_max_size(pos_integer() | :infinity) :: :ok
+  def set_max_size(max) when max == :infinity or (is_integer(max) and max > 0) do
+    :persistent_term.put({__MODULE__, :max_size}, max)
+    if max != :infinity and size() > max, do: GenServer.call(__MODULE__, :evict)
+    :ok
+  end
+
+  @doc "Returns the current maximum number of entries."
+  @spec max_size() :: pos_integer() | :infinity
+  def max_size, do: :persistent_term.get({__MODULE__, :max_size}, :infinity)
+
   @doc "Removes `key`."
   @spec delete(key()) :: :ok
   def delete(key) do
@@ -169,6 +196,7 @@ defmodule Elxr.Cache do
     ])
 
     :persistent_term.put({__MODULE__, :counters}, :counters.new(2, [:write_concurrency]))
+    :persistent_term.put({__MODULE__, :max_size}, Keyword.get(opts, :max_size, :infinity))
 
     interval = Keyword.get(opts, :sweep_every, @sweep_every)
     schedule(interval)
@@ -177,6 +205,13 @@ defmodule Elxr.Cache do
 
   @impl true
   def handle_call(:sweep, _from, state), do: {:reply, do_sweep(), state}
+  def handle_call(:evict, _from, state), do: {:reply, evict(), state}
+
+  @impl true
+  def handle_cast(:evict, state) do
+    evict()
+    {:noreply, state}
+  end
 
   @impl true
   def handle_info(:sweep, state) do
@@ -191,6 +226,29 @@ defmodule Elxr.Cache do
     now = now()
     spec = [{{:_, :_, :"$1"}, [{:andalso, {:is_integer, :"$1"}, {:"=<", :"$1", now}}], [true]}]
     :ets.select_delete(@table, spec)
+  end
+
+  defp evict do
+    with max when is_integer(max) <- max_size(),
+         size when size > max <- size() do
+      target = max(trunc(max * 0.9), 1)
+
+      count =
+        @table
+        |> :ets.select([{{:"$1", :_, :"$2"}, [], [{{:"$2", :"$1"}}]}])
+        # integers sort before atoms, so :infinity entries go last
+        |> Enum.sort()
+        |> Enum.take(size - target)
+        |> Enum.reduce(0, fn {_exp, key}, n ->
+          :ets.delete(@table, key)
+          n + 1
+        end)
+
+      Elxr.Events.emit([:elxr, :cache, :evict], %{count: count}, %{})
+      count
+    else
+      _ -> 0
+    end
   end
 
   defp schedule(interval), do: Process.send_after(self(), :sweep, interval)

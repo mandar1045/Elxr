@@ -9,7 +9,7 @@ defmodule Elxr.Application do
       {Registry, keys: :unique, name: Elxr.Registry},
       {Task.Supervisor, name: Elxr.TaskSupervisor},
       Elxr.SingleFlight,
-      Elxr.Cache,
+      {Elxr.Cache, Application.get_env(:elxr, Elxr.Cache, [])},
       Elxr.RateLimiter
     ]
 
