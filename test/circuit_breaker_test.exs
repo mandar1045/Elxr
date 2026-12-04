@@ -72,4 +72,37 @@ defmodule Elxr.CircuitBreakerTest do
     assert_received {:open, :half_open}
     assert_received {:half_open, :closed}
   end
+
+  test "success_threshold needs several good trials to close" do
+    name = :"breaker_st_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {CircuitBreaker, name: name, threshold: 1, reset_after: 20, success_threshold: 3},
+      id: :st
+    )
+
+    fail(name)
+    Process.sleep(30)
+
+    succeed(name)
+    succeed(name)
+    assert CircuitBreaker.state(name) == :half_open
+    succeed(name)
+    assert CircuitBreaker.state(name) == :closed
+  end
+
+  test "a failure during half-open trials reopens the circuit" do
+    name = :"breaker_st_#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {CircuitBreaker, name: name, threshold: 1, reset_after: 20, success_threshold: 3},
+      id: :st2
+    )
+
+    fail(name)
+    Process.sleep(30)
+    succeed(name)
+    fail(name)
+    assert CircuitBreaker.state(name) == :open
+  end
 end

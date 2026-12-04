@@ -6,8 +6,9 @@ defmodule Elxr.CircuitBreaker do
 
     * `:closed` - calls go through; failures are counted
     * `:open` - calls fail fast with `{:error, :circuit_open}`
-    * `:half_open` - after `reset_after` ms one trial call is let through;
-      success closes the circuit, failure opens it again
+    * `:half_open` - after `reset_after` ms trial calls are let through one
+      at a time; `success_threshold` successes in a row close the circuit,
+      any failure opens it again
 
   The guarded function runs in the caller's process, so a slow call never
   blocks other callers of the same breaker.
@@ -32,13 +33,16 @@ defmodule Elxr.CircuitBreaker do
             threshold: 5,
             reset_after: 30_000,
             opened_at: nil,
-            trial_in_flight: false
+            trial_in_flight: false,
+            success_threshold: 1,
+            successes: 0
 
   @doc """
   Starts a breaker.
 
   Options: `:name` (required), `:threshold` (consecutive failures before
-  opening, default 5), `:reset_after` (ms before a trial call, default 30_000).
+  opening, default 5), `:reset_after` (ms before a trial call, default 30_000)
+  and `:success_threshold` (trial successes needed to close, default 1).
   """
   def start_link(opts) do
     name = Keyword.fetch!(opts, :name)
@@ -84,7 +88,8 @@ defmodule Elxr.CircuitBreaker do
      %__MODULE__{
        name: Keyword.fetch!(opts, :name),
        threshold: Keyword.get(opts, :threshold, 5),
-       reset_after: Keyword.get(opts, :reset_after, 30_000)
+       reset_after: Keyword.get(opts, :reset_after, 30_000),
+       success_threshold: Keyword.get(opts, :success_threshold, 1)
      }}
   end
 
@@ -112,6 +117,16 @@ defmodule Elxr.CircuitBreaker do
   def handle_call(:reset, _from, s), do: {:reply, :ok, track(s, close(s))}
 
   @impl true
+  def handle_cast({:report, :ok}, %{state: :half_open} = s) do
+    successes = s.successes + 1
+
+    if successes >= s.success_threshold do
+      {:noreply, track(s, close(s))}
+    else
+      {:noreply, %{s | successes: successes, trial_in_flight: false}}
+    end
+  end
+
   def handle_cast({:report, :ok}, s), do: {:noreply, track(s, close(s))}
 
   def handle_cast({:report, :error}, %{state: :half_open} = s), do: {:noreply, track(s, open(s))}
@@ -141,7 +156,9 @@ defmodule Elxr.CircuitBreaker do
   end
 
   defp maybe_half_open(%{state: :open, opened_at: at, reset_after: after_ms} = s) do
-    if now() - at >= after_ms, do: %{s | state: :half_open, trial_in_flight: false}, else: s
+    if now() - at >= after_ms,
+      do: %{s | state: :half_open, trial_in_flight: false, successes: 0},
+      else: s
   end
 
   defp maybe_half_open(s), do: s
