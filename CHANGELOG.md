@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+
+- `Elxr.Backoff`: exponential, linear, constant, Fibonacci and decorrelated
+  jitter strategies as streams, with cap, jitter and budget modifiers
+- `Elxr.Retry`: `:backoff` option to use any `Elxr.Backoff` strategy
+- `Elxr.AdaptiveLimit`: self-tuning AIMD concurrency limit
+- `Elxr.CircuitBreaker`: failure-rate mode (`:failure_rate`, `:window`, `:min_calls`)
+- `Elxr.Memo`: `defmemo` for cached functions
+- `Elxr.Debounce`: run a function once calls go quiet, with `:max_wait`
+- Benchmarks in `bench/run.exs` and a runnable example in `examples/`
+
 ## 0.2.0
 
 ### Added

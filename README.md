@@ -17,6 +17,10 @@ or overloaded.
 | `Elxr.Fallback` | Returns a default, computed or last-known-good value when a call fails |
 | `Elxr.Hedge` | Starts a backup copy of a slow call and takes whichever answers first |
 | `Elxr.SingleFlight` | Collapses concurrent calls for the same key into one |
+| `Elxr.AdaptiveLimit` | Self-tuning concurrency limit (AIMD) that backs off when a service slows down |
+| `Elxr.Backoff` | Composable backoff strategies (exponential, Fibonacci, decorrelated jitter, ...) as streams |
+| `Elxr.Memo` | `defmemo` macro to cache a function's results |
+| `Elxr.Debounce` | Runs a function once calls for a key go quiet |
 | `Elxr.Events` | Event bus for observing all of the above |
 | `Elxr.Health` | One-call status of every breaker, bulkhead and the cache |
 
@@ -79,6 +83,36 @@ Elxr.Fallback.stale_on_error(:exchange_rates, fn -> RatesApi.latest() end)
 Elxr.Hedge.run(fn -> Replica.read(id) end, delay: 50)
 ```
 
+### Backoff strategies
+
+```elixir
+Elxr.Backoff.exponential(100) |> Elxr.Backoff.cap(2_000) |> Elxr.Backoff.full_jitter()
+Elxr.Backoff.decorrelated_jitter(100, 5_000)
+
+Elxr.Retry.run(&fetch/0, attempts: 5, backoff: Elxr.Backoff.fibonacci(50))
+```
+
+### Adaptive concurrency
+
+```elixir
+{:ok, _} = Elxr.AdaptiveLimit.start_link(name: :db, initial: 10, target_latency: 50)
+Elxr.AdaptiveLimit.call(:db, fn -> Repo.query(sql) end)
+```
+
+### Memoization and debouncing
+
+```elixir
+defmodule Prices do
+  use Elxr.Memo
+
+  defmemo price(sku), ttl: :timer.minutes(5) do
+    PricingApi.fetch(sku)
+  end
+end
+
+Elxr.Debounce.call({:reindex, doc_id}, 1_000, fn -> Search.reindex(doc_id) end)
+```
+
 ### All together
 
 ```elixir
@@ -124,6 +158,7 @@ end)
 | `[:elxr, :timeout, :timeout]` | `limit` | |
 | `[:elxr, :fallback, :used]` | | `reason` |
 | `[:elxr, :hedge, :hedged]` | `copy` | |
+| `[:elxr, :adaptive_limit, :change]` | `limit` | `name`, `reason` |
 
 For a health endpoint:
 
@@ -131,6 +166,31 @@ For a health endpoint:
 Elxr.Health.report()
 #=> %{status: :ok, circuit_breakers: %{payments: :closed}, bulkheads: %{...}, cache: %{...}}
 ```
+
+## Example
+
+`examples/flaky_api.exs` wraps a service that fails 30% of the time and is
+sometimes slow, and prints what Elxr does about it:
+
+```sh
+mix run examples/flaky_api.exs
+```
+
+## Performance
+
+`mix run bench/run.exs` measures the hot paths. On a 4-core machine:
+
+| Operation | 1 process | 4 processes |
+| --- | --- | --- |
+| `Cache.get` (hit) | 0.8M ops/s | 3.1M ops/s |
+| `SlidingWindow.hit` | 1.1M ops/s | 2.8M ops/s |
+| `RateLimiter.hit` | 0.3M ops/s | 0.3M ops/s |
+| `CircuitBreaker.call` | 0.13M ops/s | 0.14M ops/s |
+
+Cache reads and the sliding window go straight to ETS and scale with cores.
+The token bucket and circuit breaker serialise through one process per
+limiter or breaker; if one becomes a bottleneck, prefer `Elxr.SlidingWindow`
+or split traffic across several breakers.
 
 ## Development
 
