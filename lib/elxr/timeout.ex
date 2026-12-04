@@ -26,7 +26,7 @@ defmodule Elxr.Timeout do
   as `{:error, {:exit, reason}}`, so a crash in the call never takes the
   caller down with it.
   """
-  @spec run((() -> result), timeout()) ::
+  @spec run((-> result), timeout()) ::
           result | {:error, :timeout | Exception.t() | {:exit, term()}}
         when result: term()
   def run(fun, ms)

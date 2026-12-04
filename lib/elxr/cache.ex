@@ -89,7 +89,7 @@ defmodule Elxr.Cache do
   `fun` runs once, in a separate task, and every caller gets its result. A
   crash in `fun` is returned as `{:error, {:exit, reason}}`.
   """
-  @spec fetch(key(), (() -> term()), ttl()) :: {:ok, term()} | {:error, term()}
+  @spec fetch(key(), (-> term()), ttl()) :: {:ok, term()} | {:error, term()}
   def fetch(key, fun, ttl \\ @default_ttl) when is_function(fun, 0) do
     case get(key) do
       {:ok, value} ->

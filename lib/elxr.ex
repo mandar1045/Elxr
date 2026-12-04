@@ -52,7 +52,7 @@ defmodule Elxr do
       iex> Elxr.protect(fn -> {:ok, 42} end)
       {:ok, 42}
   """
-  @spec protect((() -> {:ok, term()} | {:error, term()}), [protect_opt()]) ::
+  @spec protect((-> {:ok, term()} | {:error, term()}), [protect_opt()]) ::
           {:ok, term()} | {:error, term()}
   def protect(fun, opts \\ []) when is_function(fun, 0) do
     guarded = fn ->

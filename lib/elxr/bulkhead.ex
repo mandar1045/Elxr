@@ -47,7 +47,7 @@ defmodule Elxr.Bulkhead do
   `{:error, :bulkhead_timeout}`. Returns `{:error, :bulkhead_full}` at once if
   the queue is full. Otherwise returns whatever `fun` returns.
   """
-  @spec call(name(), (() -> result), timeout()) ::
+  @spec call(name(), (-> result), timeout()) ::
           result | {:error, :bulkhead_full | :bulkhead_timeout}
         when result: term()
   def call(name, fun, wait_timeout \\ 5_000) when is_function(fun, 0) do

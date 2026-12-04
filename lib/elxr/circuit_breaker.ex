@@ -59,7 +59,7 @@ defmodule Elxr.CircuitBreaker do
   `fun` should return `{:ok, value}` or `{:error, reason}`. Raised exceptions
   and exits count as failures and are returned as `{:error, exception}`.
   """
-  @spec call(name(), (() -> {:ok, term()} | {:error, term()})) :: {:ok, term()} | {:error, term()}
+  @spec call(name(), (-> {:ok, term()} | {:error, term()})) :: {:ok, term()} | {:error, term()}
   def call(name, fun) when is_function(fun, 0) do
     case GenServer.call(via(name), :ask) do
       :go ->

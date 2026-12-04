@@ -33,7 +33,7 @@ defmodule Elxr.Fallback do
 
   Every fallback emits `[:elxr, :fallback, :used]` with `%{reason: reason}`.
   """
-  @spec run((() -> {:ok, term()} | {:error, term()}), fallback(), only: [term()]) ::
+  @spec run((-> {:ok, term()} | {:error, term()}), fallback(), only: [term()]) ::
           {:ok, term()} | {:error, term()}
   def run(fun, fallback, opts \\ []) when is_function(fun, 0) do
     only = Keyword.get(opts, :only)
@@ -66,7 +66,7 @@ defmodule Elxr.Fallback do
   it can serve as the fallback for later failures. Useful for "show slightly
   old data rather than an error" pages.
   """
-  @spec stale_on_error(term(), (() -> {:ok, term()} | {:error, term()}), pos_integer()) ::
+  @spec stale_on_error(term(), (-> {:ok, term()} | {:error, term()}), pos_integer()) ::
           {:ok, term()} | {:error, term()}
   def stale_on_error(key, fun, ttl \\ :timer.hours(1)) do
     cache_key = {__MODULE__, key}

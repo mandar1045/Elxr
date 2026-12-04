@@ -37,7 +37,7 @@ defmodule Elxr.Retry do
     * `:retry_if` - receives the error reason; return `false` to stop early
     * `:on_retry` - called with `(attempt, reason, delay_ms)` before sleeping
   """
-  @spec run((() -> {:ok, term()} | {:error, term()}), options()) ::
+  @spec run((-> {:ok, term()} | {:error, term()}), options()) ::
           {:ok, term()} | {:error, term()}
   def run(fun, opts \\ []) when is_function(fun, 0) do
     config = %{

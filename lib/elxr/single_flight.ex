@@ -29,7 +29,7 @@ defmodule Elxr.SingleFlight do
 
   Waits up to `timeout` ms (default 5_000), then exits like `GenServer.call/3`.
   """
-  @spec run(term(), (() -> result), timeout()) :: result | {:error, {:exit, term()}}
+  @spec run(term(), (-> result), timeout()) :: result | {:error, {:exit, term()}}
         when result: term()
   def run(key, fun, timeout \\ 5_000) when is_function(fun, 0) do
     GenServer.call(__MODULE__, {:run, key, fun}, timeout)

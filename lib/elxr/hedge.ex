@@ -24,7 +24,7 @@ defmodule Elxr.Hedge do
   error. Gives up with `{:error, :timeout}` after `:timeout` ms (default
   5_000). Each extra copy emits `[:elxr, :hedge, :hedged]` with `%{copy: n}`.
   """
-  @spec run((() -> {:ok, term()} | {:error, term()}), keyword()) ::
+  @spec run((-> {:ok, term()} | {:error, term()}), keyword()) ::
           {:ok, term()} | {:error, term()}
   def run(fun, opts \\ []) when is_function(fun, 0) do
     delay = Keyword.get(opts, :delay, 100)
