@@ -13,9 +13,14 @@ defmodule FlakyApi do
     roll = :rand.uniform(100)
 
     cond do
-      roll <= 30 -> {:error, :server_error}
-      roll <= 40 -> Process.sleep(500) && {:ok, "#{city}: slow but sunny"}
-      true -> {:ok, "#{city}: #{Enum.random(["sunny", "cloudy", "rain"])}, #{Enum.random(5..30)}°C"}
+      roll <= 30 ->
+        {:error, :server_error}
+
+      roll <= 40 ->
+        Process.sleep(500) && {:ok, "#{city}: slow but sunny"}
+
+      true ->
+        {:ok, "#{city}: #{Enum.random(["sunny", "cloudy", "rain"])}, #{Enum.random(5..30)}°C"}
     end
   end
 end
@@ -51,7 +56,9 @@ Elxr.Events.attach_many(
     [:elxr, :rate_limiter, :deny]
   ],
   fn event, measurements, meta ->
-    IO.puts("    · #{Enum.join(tl(event), ".")} #{inspect(Map.merge(measurements, Map.drop(meta, [:key])))}")
+    IO.puts(
+      "    · #{Enum.join(tl(event), ".")} #{inspect(Map.merge(measurements, Map.drop(meta, [:key])))}"
+    )
   end
 )
 
